@@ -1,0 +1,40 @@
+services:
+  listen-together:
+    build: .
+    image: lx-listen-together
+    container_name: lx-listen-together
+    restart: unless-stopped
+    environment:
+      PORT: 23333
+      HOST: 0.0.0.0
+      # 下载站管理后台（/admin.html）的登录密码，不填则后台接口返回 503
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      MAX_MEMBERS: ${MAX_MEMBERS:-16}
+    volumes:
+      # 同步空间的歌单 / 设置、下载站的安装包，都放在容器外
+      - ./data:/app/data
+      - ./web/downloads:/app/web/downloads
+    # 只给本机的 Caddy 用，不对公网开放；需要在局域网用 ws:// 直连时改成 "23333:23333"
+    expose:
+      - "23333"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: lx-listen-together-caddy
+    restart: unless-stopped
+    depends_on:
+      - listen-together
+    environment:
+      LT_DOMAIN: ${LT_DOMAIN:?请在 .env 里设置 LT_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

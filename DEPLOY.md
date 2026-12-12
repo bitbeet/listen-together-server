@@ -114,16 +114,55 @@ FROM node:20-alpine
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
-COPY index.js ./
+COPY index.js admin.js sync-store.js ./
+COPY web/ ./web/
 ENV PORT=23333 HOST=0.0.0.0
 EXPOSE 23333
 CMD ["node", "index.js"]
 ```
 
+> 只拷 `index.js` 会起不来：服务端还依赖 `admin.js`、`sync-store.js` 和 `web/` 目录。
+> 下面的 Compose 方式会同时处理好 TLS 与 `wss://`，直接用它即可。
+
 ```bash
 docker build -t lx-listen-together .
-docker run -d --name lx-lt --restart=always -p 23333:23333 lx-listen-together
+docker run -d --name lx-lt --restart=always -p 23333:23333 \
+  -v "$PWD/data:/app/data" -v "$PWD/web/downloads:/app/web/downloads" lx-listen-together
 ```
+
+### 3.1 Docker Compose + 自动 HTTPS / wss（VPS 推荐）
+
+仓库已带 `Dockerfile`、`docker-compose.yml`、`Caddyfile`。Caddy 负责证书申请与反向代理，
+WebSocket 不需要额外配置。
+
+1. 把域名 A 记录解析到 VPS，并在防火墙 / 安全组放行 `80`、`443`（TCP）和 `443`（UDP）。
+2. 在服务器上准备配置并启动：
+
+```bash
+cd listen-together-server
+cp .env.example .env
+# 编辑 .env：LT_DOMAIN 改成你的域名，ADMIN_PASSWORD 改成强密码
+docker compose up -d --build
+```
+
+3. 验证：
+
+```bash
+docker compose ps          # listen-together 应为 healthy
+docker compose logs -f caddy
+curl https://lt.example.com/health
+```
+
+| 用途 | 地址 |
+| --- | --- |
+| App 内服务器地址 | `wss://lt.example.com` |
+| 网页版 | `https://lt.example.com/` |
+| 同步页 | `https://lt.example.com/sync.html` |
+| 管理后台 | `https://lt.example.com/admin.html` |
+
+- 默认 `23333` 不映射到宿主机，只能经 Caddy 访问。需要在局域网用 `ws://IP:23333` 直连时，把 `expose` 换成 `ports: ["23333:23333"]`。
+- 同步空间的歌单与设置在宿主机 `./data`，安装包在 `./web/downloads`，重建容器不丢；证书在 `caddy_data` 卷里。
+- 更新：`git pull && docker compose up -d --build`。
 
 ## 4. 公网 + HTTPS（推荐）
 

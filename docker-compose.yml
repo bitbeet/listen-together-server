@@ -49,6 +49,5 @@ networks:
     # volumes:
     #   caddy_data:
     #   caddy_config:
-    external: true，docker compose 会直接加入，不会新建
     external: true
     name: ${LT_NGINX_NETWORK:?请在 .env 里设置 LT_NGINX_NETWORK（Nginx 容器所在的 Docker 网络名）}

@@ -132,30 +132,30 @@ docker run -d --name lx-lt --restart=always -p 23333:23333 \
 
 ### 3.1 Docker Compose + 已有的 Nginx（推荐）
 
-仓库已带 `Dockerfile`、`docker-compose.yml`。服务端容器**不向宿主机发布任何端口**，
-只加入 Nginx 容器所在的 Docker 网络，由 Nginx 负责 TLS 与 `wss://`。
+仓库已带 `Dockerfile`、`docker-compose.yml`。服务端容器只向宿主机的 `127.0.0.1` 发布端口，
+由 Nginx 负责 TLS 与 `wss://`，`23333` 不对公网开放。
 
-1. 找到 Nginx 容器所在的网络名：
-
-```bash
-docker inspect <nginx容器名> --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"
-"}}{{end}}'
-```
-
-2. 在服务器上准备配置并启动：
+1. 在服务器上准备配置并启动：
 
 ```bash
 cd listen-together-server
 cp .env.example .env
-# 编辑 .env：LT_NGINX_NETWORK 填上一步的网络名，ADMIN_PASSWORD 改成强密码
+# 编辑 .env：ADMIN_PASSWORD 改成强密码；LT_PORT 默认 26435，一般不用改
 docker compose up -d --build
+docker compose ps          # 应为 Up (healthy)
+curl http://127.0.0.1:26435/health
 ```
 
-3. 在 Nginx 里加一个站点，转发到 `listen-together:23333`（容器内网地址，不是 127.0.0.1）：
+2. 在 Nginx 里加一个站点，转发到 `127.0.0.1:26435`：
 
 ```nginx
+upstream lx_listen_together {
+    server 127.0.0.1:26435;
+    keepalive 64;
+}
+
 server {
-    listen 26435 ssl;
+    listen 443 ssl;
     http2 on;
     server_name lt.example.com;
 
@@ -163,12 +163,13 @@ server {
     ssl_certificate_key /path/to/privkey.pem;
 
     location / {
-        proxy_pass http://listen-together:23333;
+        proxy_pass http://lx_listen_together;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
         # WebSocket 需要长连接，不要设太短的读超时
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
@@ -176,34 +177,25 @@ server {
 }
 ```
 
-Nginx 容器要把 `26435` 发布到宿主机（如 `ports: ["26435:26435"]`），证书也要挂载进容器。
 改完 `nginx -t` 检查后重载，然后：
 
 ```bash
-curl https://lt.example.com:26435/health
+curl https://lt.example.com/health
 ```
 
 | 用途 | 地址 |
 | --- | --- |
-| App 内服务器地址 | `wss://lt.example.com:26435` |
-| 网页版 | `https://lt.example.com:26435/` |
-| 同步页 | `https://lt.example.com:26435/sync.html` |
-| 管理后台 | `https://lt.example.com:26435/admin.html` |
+| App 内服务器地址 | `wss://lt.example.com` |
+| 网页版 | `https://lt.example.com/` |
+| 同步页 | `https://lt.example.com/sync.html` |
+| 管理后台 | `https://lt.example.com/admin.html` |
 
-- `23333` 只在 Docker 内网可达，公网扫描不到；不要把它发布到宿主机。
-- 想确认没有多余端口暴露：`ss -tlnp | grep -E ':(26435|23333)'` 应只看到 `26435`。
+- Nginx 跑在 `network_mode: host` 的容器里或直接装在宿主机上时，上面的配置可直接用。
+- Nginx 在普通 bridge 网络的容器里时，`127.0.0.1` 指的是 Nginx 容器自己，反代目标要换成
+  `host.docker.internal:26435`，并在 Nginx 的 compose 里加 `extra_hosts: ["host.docker.internal:host-gateway"]`。
+- 想确认没有多余端口暴露：`ss -tlnp | grep -E ':(26435|23333)'` 应只看到 `127.0.0.1:26435`。
 - 同步空间的歌单与设置在宿主机 `./data`，安装包在 `./web/downloads`，重建容器不丢。
 - 更新：`git pull && docker compose up -d --build`。
-
-### 3.2 没有 Nginx：Docker Compose + Caddy 自动 HTTPS
-
-Caddy 负责证书申请与反向代理，占用宿主机 `80` / `443`，WebSocket 不需要额外配置。
-
-1. 编辑 `docker-compose.yml`，按文件末尾的注释改：`listen-together` 的 `nginx` 网络换成
-   `ports: ["80:80", "443:443", "443:443/udp"]`，并启用注释掉的 `caddy` 服务与 `volumes`。
-2. 把域名 A 记录解析到 VPS，放行 `80`、`443`（TCP）和 `443`（UDP）。
-3. `.env` 里设置 `LT_DOMAIN=你的域名`，然后 `docker compose up -d --build`。
-4. `docker compose logs -f caddy` 里出现证书签发成功即可，App 内填 `wss://lt.example.com`。
 
 ## 4. 公网 + HTTPS（推荐）
 

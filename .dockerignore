@@ -1,0 +1,7 @@
+node_modules/
+data/
+.admin-secret
+*.log
+web/downloads/
+.git/
+.env

@@ -114,16 +114,88 @@ FROM node:20-alpine
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
-COPY index.js ./
+COPY index.js admin.js sync-store.js ./
+COPY web/ ./web/
 ENV PORT=23333 HOST=0.0.0.0
 EXPOSE 23333
 CMD ["node", "index.js"]
 ```
 
+> 只拷 `index.js` 会起不来：服务端还依赖 `admin.js`、`sync-store.js` 和 `web/` 目录。
+> 下面的 Compose 方式会同时处理好 TLS 与 `wss://`，直接用它即可。
+
 ```bash
 docker build -t lx-listen-together .
-docker run -d --name lx-lt --restart=always -p 23333:23333 lx-listen-together
+docker run -d --name lx-lt --restart=always -p 23333:23333 \
+  -v "$PWD/data:/app/data" -v "$PWD/web/downloads:/app/web/downloads" lx-listen-together
 ```
+
+### 3.1 Docker Compose + 已有的 Nginx（推荐）
+
+仓库已带 `Dockerfile`、`docker-compose.yml`。服务端容器只向宿主机的 `127.0.0.1` 发布端口，
+由 Nginx 负责 TLS 与 `wss://`，`23333` 不对公网开放。
+
+1. 在服务器上准备配置并启动：
+
+```bash
+cd listen-together-server
+cp .env.example .env
+# 编辑 .env：ADMIN_PASSWORD 改成强密码；LT_PORT 默认 26435，一般不用改
+docker compose up -d --build
+docker compose ps          # 应为 Up (healthy)
+curl http://127.0.0.1:26435/health
+```
+
+2. 在 Nginx 里加一个站点，转发到 `127.0.0.1:26435`：
+
+```nginx
+upstream lx_listen_together {
+    server 127.0.0.1:26435;
+    keepalive 64;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name lt.example.com;
+
+    ssl_certificate     /path/to/fullchain.pem;
+    ssl_certificate_key /path/to/privkey.pem;
+
+    location / {
+        proxy_pass http://lx_listen_together;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # WebSocket 需要长连接，不要设太短的读超时
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+```
+
+改完 `nginx -t` 检查后重载，然后：
+
+```bash
+curl https://lt.example.com/health
+```
+
+| 用途 | 地址 |
+| --- | --- |
+| App 内服务器地址 | `wss://lt.example.com` |
+| 网页版 | `https://lt.example.com/` |
+| 同步页 | `https://lt.example.com/sync.html` |
+| 管理后台 | `https://lt.example.com/admin.html` |
+
+- Nginx 跑在 `network_mode: host` 的容器里或直接装在宿主机上时，上面的配置可直接用。
+- Nginx 在普通 bridge 网络的容器里时，`127.0.0.1` 指的是 Nginx 容器自己，反代目标要换成
+  `host.docker.internal:26435`，并在 Nginx 的 compose 里加 `extra_hosts: ["host.docker.internal:host-gateway"]`。
+- 想确认没有多余端口暴露：`ss -tlnp | grep -E ':(26435|23333)'` 应只看到 `127.0.0.1:26435`。
+- 同步空间的歌单与设置在宿主机 `./data`，安装包在 `./web/downloads`，重建容器不丢。
+- 更新：`git pull && docker compose up -d --build`。
 
 ## 4. 公网 + HTTPS（推荐）
 

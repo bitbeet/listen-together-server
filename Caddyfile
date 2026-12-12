@@ -1,0 +1,10 @@
+# 域名解析到本机，并放行 80 / 443 后，Caddy 自动申请并续期证书
+# 邮箱用于 Let's Encrypt 到期提醒，建议填上
+# {
+#     email you@example.com
+# }
+
+{$LT_DOMAIN} {
+    encode gzip
+    reverse_proxy listen-together:23333
+}

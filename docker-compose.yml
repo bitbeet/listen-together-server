@@ -1,3 +1,8 @@
+# 适用于 VPS 上已有 Nginx（同样跑在 Docker 里）的情况：
+# 本服务不向宿主机发布任何端口，由 Nginx 容器通过共享的 Docker 网络访问 listen-together:23333。
+# 对外的 https / wss 端口（如 26435）与证书都在 Nginx 那边配置。
+#
+# 如果 VPS 上没有 Nginx，想用自带 Caddy 的方案：见 DEPLOY.md「3.1」末尾。
 services:
   listen-together:
     build: .
@@ -14,27 +19,36 @@ services:
       # 同步空间的歌单 / 设置、下载站的安装包，都放在容器外
       - ./data:/app/data
       - ./web/downloads:/app/web/downloads
-    # 只给本机的 Caddy 用，不对公网开放；需要在局域网用 ws:// 直连时改成 "23333:23333"
     expose:
       - "23333"
+    networks:
+      default: {}
+      nginx:
+        aliases:
+          - listen-together
 
-  caddy:
-    image: caddy:2-alpine
-    container_name: lx-listen-together-caddy
-    restart: unless-stopped
-    depends_on:
-      - listen-together
-    environment:
-      LT_DOMAIN: ${LT_DOMAIN:?请在 .env 里设置 LT_DOMAIN}
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-
-volumes:
-  caddy_data:
-  caddy_config:
+networks:
+  nginx:
+    # 没有 Nginx、想用自带 Caddy 时：删掉上面的 nginx / aliases，
+    # 换成 ports: ["80:80", "443:443", "443:443/udp"]，并启用下面的服务与 .env 里的 LT_DOMAIN
+    # caddy:
+    #   image: caddy:2-alpine
+    #   container_name: lx-listen-together-caddy
+    #   restart: unless-stopped
+    #   environment:
+    #     LT_DOMAIN: ${LT_DOMAIN}
+    #   ports:
+    #     - "80:80"
+    #     - "443:443"
+    #     - "443:443/udp"
+    #   volumes:
+    #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    #     - caddy_data:/data
+    #     - caddy_config:/config
+    #
+    # volumes:
+    #   caddy_data:
+    #   caddy_config:
+    external: true，docker compose 会直接加入，不会新建
+    external: true
+    name: ${LT_NGINX_NETWORK:?请在 .env 里设置 LT_NGINX_NETWORK（Nginx 容器所在的 Docker 网络名）}
